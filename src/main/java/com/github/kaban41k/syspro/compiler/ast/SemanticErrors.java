@@ -72,7 +72,7 @@ public final class SemanticErrors {
 
     private static boolean checkFunc(FuncDecl f, Map<String, Integer> functions) {
         Ctx ctx = new Ctx(functions);
-        for (Ident p : f.params()) {
+        for (Param p : f.params()) {
             if (ctx.declaredInCurrentScope(p.name())) return true;
             ctx.declare(p.name(), Mut.VAL);
         }
@@ -81,7 +81,7 @@ public final class SemanticErrors {
 
     private static boolean checkExtern(ExternDecl e) {
         Map<String, Boolean> seen = new HashMap<>();
-        for (Ident p : e.params()) {
+        for (Param p : e.params()) {
             if (seen.put(p.name(), true) != null) return true;
         }
         return false;
@@ -135,6 +135,8 @@ public final class SemanticErrors {
             case IntLiteral ignored -> false;
             case BoolLiteral ignored -> false;
             case ErrorExpr ignored -> false;
+            case StringLiteral ignored -> false;
+            case Cast c -> hasErrors(c.operand(), ctx);
         };
     }
 }
