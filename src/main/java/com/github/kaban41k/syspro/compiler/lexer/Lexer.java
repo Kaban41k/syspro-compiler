@@ -22,7 +22,14 @@ public class Lexer {
         Map.entry("true",     TokenKind.TRUE),
         Map.entry("false",    TokenKind.FALSE),
         Map.entry("def",      TokenKind.DEF),
-        Map.entry("extern",   TokenKind.EXTERN)
+        Map.entry("extern",   TokenKind.EXTERN),
+        Map.entry("Int8",     TokenKind.INT8),
+        Map.entry("Int16",    TokenKind.INT16),
+        Map.entry("Int32",    TokenKind.INT32),
+        Map.entry("Int64",    TokenKind.INT64),
+        Map.entry("Bool",     TokenKind.BOOL),
+        Map.entry("String",   TokenKind.STRING),
+        Map.entry("cast",     TokenKind.CAST)
     );
 
     private static final Map<String, TokenKind> FIXEDTOKENS = buildFixedTokens();
@@ -56,6 +63,7 @@ public class Lexer {
                 Map.entry("}",  TokenKind.RBRACE),
                 Map.entry(";",  TokenKind.SEMI),
                 Map.entry(",",  TokenKind.COMMA),
+                Map.entry(":",  TokenKind.COLON),
 
                 // comments
                 Map.entry("//", TokenKind.SLCOMMENT),
@@ -195,6 +203,44 @@ public class Lexer {
         return sb.toString();
     }
 
+    private Token readString(int startLine, int startCol) {
+        step();
+        StringBuilder sb = new StringBuilder();
+        while (true) {
+            char c = peek();
+            if (c == 0) {
+                return new Token(TokenKind.ERROR, "unterminated string",
+                        new Position(startLine, startCol));
+            }
+            if (c == '"') {
+                step();
+                return new Token(TokenKind.STR, sb.toString(), new Position(startLine, startCol));
+            }
+            if (c == '\n') {
+                return new Token(TokenKind.ERROR, "newline in string",
+                        new Position(startLine, startCol));
+            }
+            if (c == '\\') {
+                step();
+                char esc = peek();
+                if (esc == 0) {
+                    return new Token(TokenKind.ERROR, "unterminated escape",
+                            new Position(startLine, startCol));
+                }
+                step();
+                switch (esc) {
+                    case 'n'  -> sb.append('\n');
+                    case 't'  -> sb.append('\t');
+                    case '\\' -> sb.append('\\');
+                    case '"'  -> sb.append('"');
+                    default   -> sb.append(esc);
+                }
+            } else {
+                sb.append(step());
+            }
+        }
+    }
+
     private Token getToken() {
         skipWhitespace();
 
@@ -215,6 +261,10 @@ public class Lexer {
         if (isDigit(peek())) {
             String v = readInt();
             return new Token(TokenKind.INT, v, new Position(startLine, startCol));
+        }
+
+        if (peek() == '"') {
+            return readString(startLine, startCol);
         }
 
         TokenKind kind = TokenKind.ERROR;

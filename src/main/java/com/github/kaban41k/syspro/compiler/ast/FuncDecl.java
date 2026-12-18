@@ -8,7 +8,8 @@ import java.util.List;
 public record FuncDecl(
         Position pos,
         String name,
-        List<Ident> params,
+        Type returnType,
+        List<Param> params,
         Block body
 ) implements TopDecl {
 }

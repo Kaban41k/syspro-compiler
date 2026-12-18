@@ -69,7 +69,7 @@ public class Main {
             return;
         }
 
-        if (grammarVersion != null && !(1 <= grammarVersion && grammarVersion <= 3)) {
+        if (grammarVersion != null && !(1 <= grammarVersion && grammarVersion <= 4)) {
             wrongUsage("grammar version " + grammarVersion + " not supported");
         }
 

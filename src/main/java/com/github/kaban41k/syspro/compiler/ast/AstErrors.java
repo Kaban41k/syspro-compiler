@@ -26,9 +26,12 @@ public final class AstErrors {
                     || hasErrors(f.body());
             case Call c       -> hasErrors(c.callee())
                     || c.args().stream().anyMatch(AstErrors::hasErrors);
-            case Break ignored -> false;
-            case Continue ignored -> false;
-            case BoolLiteral ignored -> false;
+            case Cast c                -> hasErrors(c.operand());
+            case StringLiteral ignored -> false;
+            case Param ignored         -> false;
+            case Break ignored         -> false;
+            case Continue ignored      -> false;
+            case BoolLiteral ignored   -> false;
             default -> false;
         };
     }
