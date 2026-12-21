@@ -60,6 +60,10 @@ public final class AstJsonizer {
             case Param p          -> param(p);
             case StringLiteral s  -> stringLiteral(s);
             case Cast c           -> cast(c);
+            case StructDecl s     -> structDecl(s);
+            case FieldDecl f      -> fieldDecl(f);
+            case FieldAccess f    -> fieldAccess(f);
+            case IndexAccess i    -> indexAccess(i);
             default -> throw new IllegalStateException("unknown node: " + n);
         }
     }
@@ -116,7 +120,9 @@ public final class AstJsonizer {
         fieldString("mut", d.mut() == Mut.VAL ? "val" : "var");
         fieldString("type", d.type().text());
         fieldString("name", d.name());
-        fieldNode("init", d.init());
+        if (d.init() != null) {
+            fieldNode("init", d.init());
+        }
         closeObject();
     }
 
@@ -252,6 +258,34 @@ public final class AstJsonizer {
         openObject(c.pos(), "Cast");
         fieldString("type", c.target().text());
         fieldNode("value", c.operand());
+        closeObject();
+    }
+
+    private void structDecl(StructDecl s) {
+        openObject(s.pos(), "StructDecl");
+        fieldString("name", s.name());
+        fieldArray("fields", s.fields());
+        closeObject();
+    }
+
+    private void fieldDecl(FieldDecl f) {
+        openObject(f.pos(), "Declare");
+        fieldString("name", f.name());
+        fieldString("type", f.type().text());
+        closeObject();
+    }
+
+    private void fieldAccess(FieldAccess f) {
+        openObject(f.pos(), "FieldAccess");
+        fieldNode("base", f.target());
+        fieldString("field", f.field());
+        closeObject();
+    }
+
+    private void indexAccess(IndexAccess i) {
+        openObject(i.pos(), "Subscript");
+        fieldNode("base", i.target());
+        fieldNode("index", i.index());
         closeObject();
     }
 

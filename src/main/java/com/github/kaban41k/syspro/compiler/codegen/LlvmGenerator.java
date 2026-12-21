@@ -10,16 +10,19 @@ public class LlvmGenerator {
 
     private final StringBuilder out = new StringBuilder();
     private final StringBuilder globals = new StringBuilder();
+    private final StringBuilder types = new StringBuilder();
     private final StringBuilder declares = new StringBuilder();
     private final Map<String, LocalInfo> locals = new HashMap<>();
     private final Set<String> usedNames = new HashSet<>();
     private final Deque<LoopCtx> loops = new ArrayDeque<>();
     private final Map<String, FuncSig> functionSigs = new HashMap<>();
+    private final Map<String, StructDecl> structs = new LinkedHashMap<>();
     private final Set<String> emittedDeclares = new HashSet<>();
     private final Map<String, String> stringGlobals = new LinkedHashMap<>();
     private final Set<String> usedBuiltins = new LinkedHashSet<>();
     private int labelCounter = 0;
     private int stringCounter = 0;
+    private int nameCounter = 0;
     private String currentBlock = "entry";
     private boolean terminated = false;
     private boolean needsStrcmp = false;
@@ -29,8 +32,15 @@ public class LlvmGenerator {
     private record LocalInfo(String addr, Type type) {}
     private record FuncSig(Type returnType, List<Type> paramTypes) {}
     private record Val(String repr, Type type) {}
+    private record LValue(String ptr, Type type) {}
 
     public String generate(ProgramNode program) {
+        for (Node d : program.body()) {
+            if (d instanceof StructDecl s) {
+                structs.put(s.name(), s);
+                emitStructType(s);
+            }
+        }
         for (Node d : program.body()) {
             if (d instanceof ExternDecl e) {
                 List<Type> pt = new ArrayList<>();
@@ -63,6 +73,11 @@ public class LlvmGenerator {
             result.append("\n");
         }
 
+        if (types.length() > 0) {
+            result.append(types);
+            result.append("\n");
+        }
+
         boolean needDeclSep = false;
         if (declares.length() > 0) {
             result.append(declares);
@@ -88,6 +103,15 @@ public class LlvmGenerator {
         return result.toString();
     }
 
+    private void emitStructType(StructDecl s) {
+        types.append("%").append(s.name()).append(" = type { ");
+        for (int i = 0; i < s.fields().size(); i++) {
+            if (i > 0) types.append(", ");
+            types.append(llvmType(s.fields().get(i).type()));
+        }
+        types.append(" }\n");
+    }
+
     private void emitExternDecl(ExternDecl e) {
         declares.append("declare ").append(llvmType(e.returnType()))
                 .append(" @").append(e.name()).append("(");
@@ -101,18 +125,38 @@ public class LlvmGenerator {
 
     private String llvmType(Type t) {
         return switch (t) {
-            case INT8, INT16, INT32, INT64 -> "i" + t.bits();
-            case BOOL -> "i1";
-            case STRING -> "ptr";
+            case Type.Primitive p -> switch (p) {
+                case INT8 -> "i8";
+                case INT16 -> "i16";
+                case INT32 -> "i32";
+                case INT64 -> "i64";
+                case BOOL -> "i1";
+                case STRING -> "ptr";
+            };
+            case Type.Named n -> "%" + n.name();
+            case Type.Array a -> "[" + a.size() + " x " + llvmType(a.elem()) + "]";
         };
     }
 
     private int alignOf(Type t) {
         return switch (t) {
-            case INT8, BOOL -> 1;
-            case INT16 -> 2;
-            case INT32 -> 4;
-            case INT64, STRING -> 8;
+            case Type.Primitive p -> switch (p) {
+                case INT8, BOOL -> 1;
+                case INT16 -> 2;
+                case INT32 -> 4;
+                case INT64, STRING -> 8;
+            };
+            case Type.Named n -> {
+                StructDecl s = structs.get(n.name());
+                int max = 1;
+                if (s != null) {
+                    for (FieldDecl f : s.fields()) {
+                        max = Math.max(max, alignOf(f.type()));
+                    }
+                }
+                yield max;
+            }
+            case Type.Array a -> alignOf(a.elem());
         };
     }
 
@@ -126,12 +170,13 @@ public class LlvmGenerator {
         for (int i = 0; i < f.params().size(); i++) {
             if (i > 0) out.append(", ");
             Param p = f.params().get(i);
-            out.append(llvmType(p.type())).append(" %").append(p.name()).append(".arg");
+            out.append(llvmType(p.type())).append(" %").append(i);
         }
         out.append(") {\nentry:\n");
 
-        for (Param p : f.params()) {
-            String argName = "%" + p.name() + ".arg";
+        for (int i = 0; i < f.params().size(); i++) {
+            Param p = f.params().get(i);
+            String argName = "%" + i;
             String addr = uniqueName(p.name());
             String ty = llvmType(p.type());
             int al = alignOf(p.type());
@@ -153,11 +198,10 @@ public class LlvmGenerator {
     }
 
     private String defaultReturn(Type t) {
-        return switch (t) {
-            case BOOL -> "false";
-            case STRING -> "null";
-            default -> "0";
-        };
+        if (t == Type.BOOL) return "false";
+        if (t == Type.STRING) return "null";
+        if (t.isInteger()) return "0";
+        return "zeroinitializer";
     }
 
     private void resetForFunction() {
@@ -165,6 +209,7 @@ public class LlvmGenerator {
         usedNames.clear();
         loops.clear();
         labelCounter = 0;
+        nameCounter = 0;
         currentBlock = "entry";
         terminated = false;
     }
@@ -186,9 +231,9 @@ public class LlvmGenerator {
     private String uniqueName(String base) {
         String name = "%" + base;
         if (usedNames.add(name)) return name;
-        int n = 1;
-        while (!usedNames.add(name + n)) n++;
-        return name + n;
+        nameCounter++;
+        while (!usedNames.add("%" + base + nameCounter)) nameCounter++;
+        return "%" + base + nameCounter;
     }
 
     private void genStmt(Stmt s) {
@@ -198,17 +243,20 @@ public class LlvmGenerator {
                 String ty = llvmType(d.type());
                 int al = alignOf(d.type());
                 emit(addr + " = alloca " + ty + ", align " + al);
-                Val val = genExpr(d.init(), d.type());
-                emit("store " + ty + " " + val.repr() + ", ptr " + addr + ", align " + al);
+                if (d.init() != null) {
+                    Val val = genExpr(d.init(), d.type());
+                    emit("store " + ty + " " + val.repr() + ", ptr " + addr + ", align " + al);
+                } else {
+                    emit("store " + ty + " zeroinitializer, ptr " + addr + ", align " + al);
+                }
                 locals.put(d.name(), new LocalInfo(addr, d.type()));
             }
             case Assign a -> {
-                LocalInfo info = locals.get(a.target().name());
-                Objects.requireNonNull(info, "undeclared variable: " + a.target().name());
-                Val val = genExpr(a.value(), info.type());
-                String ty = llvmType(info.type());
-                int al = alignOf(info.type());
-                emit("store " + ty + " " + val.repr() + ", ptr " + info.addr() + ", align " + al);
+                LValue lv = genLvalue(a.target());
+                Val val = genExpr(a.value(), lv.type());
+                String ty = llvmType(lv.type());
+                int al = alignOf(lv.type());
+                emit("store " + ty + " " + val.repr() + ", ptr " + lv.ptr() + ", align " + al);
             }
             case Return r -> {
                 Val val = genExpr(r.value(), currentReturnType);
@@ -238,6 +286,48 @@ public class LlvmGenerator {
                 terminated = true;
             }
         }
+    }
+
+    private LValue genLvalue(Expr e) {
+        return switch (e) {
+            case Ident id -> {
+                LocalInfo info = locals.get(id.name());
+                Objects.requireNonNull(info, "undeclared variable: " + id.name());
+                yield new LValue(info.addr(), info.type());
+            }
+            case FieldAccess f -> {
+                LValue base = genLvalue(f.target());
+                if (!(base.type() instanceof Type.Named n)) {
+                    throw new IllegalStateException("field access on non-struct type: " + base.type().text());
+                }
+                StructDecl s = structs.get(n.name());
+                if (s == null) throw new IllegalStateException("unknown struct: " + n.name());
+                int idx = fieldIndex(s, f.field());
+                String gep = uniqueName("fieldaddr");
+                emit(gep + " = getelementptr inbounds nuw " + llvmType(base.type())
+                        + ", ptr " + base.ptr() + ", i32 0, i32 " + idx);
+                yield new LValue(gep, s.fields().get(idx).type());
+            }
+            case IndexAccess i -> {
+                LValue base = genLvalue(i.target());
+                if (!(base.type() instanceof Type.Array arr)) {
+                    throw new IllegalStateException("index on non-array type: " + base.type().text());
+                }
+                Val idxVal = genExpr(i.index(), Type.INT64);
+                String gep = uniqueName("subsaddr");
+                emit(gep + " = getelementptr " + llvmType(base.type())
+                        + ", ptr " + base.ptr() + ", i32 0, i64 " + idxVal.repr());
+                yield new LValue(gep, arr.elem());
+            }
+            default -> throw new IllegalStateException("not an lvalue: " + e);
+        };
+    }
+
+    private int fieldIndex(StructDecl s, String name) {
+        for (int i = 0; i < s.fields().size(); i++) {
+            if (s.fields().get(i).name().equals(name)) return i;
+        }
+        throw new IllegalStateException("no field '" + name + "' in struct " + s.name());
     }
 
     private void genIf(If i) {
@@ -305,13 +395,28 @@ public class LlvmGenerator {
             case BoolLiteral bl -> new Val(bl.value() ? "true" : "false", Type.BOOL);
             case StringLiteral sl -> new Val(stringGlobal(sl.value()), Type.STRING);
             case Ident id -> {
-                LocalInfo info = locals.get(id.name());
-                Objects.requireNonNull(info, "undeclared variable: " + id.name());
+                LValue lv = genLvalue(id);
                 String name = uniqueName(id.name());
-                String ty = llvmType(info.type());
-                int al = alignOf(info.type());
-                emit(name + " = load " + ty + ", ptr " + info.addr() + ", align " + al);
-                yield new Val(name, info.type());
+                String ty = llvmType(lv.type());
+                int al = alignOf(lv.type());
+                emit(name + " = load " + ty + ", ptr " + lv.ptr() + ", align " + al);
+                yield new Val(name, lv.type());
+            }
+            case FieldAccess f -> {
+                LValue lv = genLvalue(f);
+                String name = uniqueName("fieldtmp");
+                String ty = llvmType(lv.type());
+                int al = alignOf(lv.type());
+                emit(name + " = load " + ty + ", ptr " + lv.ptr() + ", align " + al);
+                yield new Val(name, lv.type());
+            }
+            case IndexAccess i -> {
+                LValue lv = genLvalue(i);
+                String name = uniqueName("substmp");
+                String ty = llvmType(lv.type());
+                int al = alignOf(lv.type());
+                emit(name + " = load " + ty + ", ptr " + lv.ptr() + ", align " + al);
+                yield new Val(name, lv.type());
             }
             case BinOp b -> genBinOp(b, expected);
             case Unary u -> genUnary(u);

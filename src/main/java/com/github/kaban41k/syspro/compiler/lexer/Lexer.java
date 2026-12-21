@@ -23,6 +23,7 @@ public class Lexer {
         Map.entry("false",    TokenKind.FALSE),
         Map.entry("def",      TokenKind.DEF),
         Map.entry("extern",   TokenKind.EXTERN),
+        Map.entry("struct",   TokenKind.STRUCT),
         Map.entry("Int8",     TokenKind.INT8),
         Map.entry("Int16",    TokenKind.INT16),
         Map.entry("Int32",    TokenKind.INT32),
@@ -61,9 +62,12 @@ public class Lexer {
                 Map.entry(")",  TokenKind.RPAREN),
                 Map.entry("{",  TokenKind.LBRACE),
                 Map.entry("}",  TokenKind.RBRACE),
+                Map.entry("[",  TokenKind.LBRACKET),
+                Map.entry("]",  TokenKind.RBRACKET),
                 Map.entry(";",  TokenKind.SEMI),
                 Map.entry(",",  TokenKind.COMMA),
                 Map.entry(":",  TokenKind.COLON),
+                Map.entry(".",  TokenKind.DOT),
 
                 // comments
                 Map.entry("//", TokenKind.SLCOMMENT),

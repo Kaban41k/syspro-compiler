@@ -59,10 +59,6 @@ public class Parser {
         return peek().kind() == kind;
     }
 
-    private boolean checkAt(TokenKind kind, int n) {
-        return peekAt(n).kind() == kind;
-    }
-
     private boolean matchStep(TokenKind... kinds) {
         for (TokenKind k : kinds) {
             if (check(k)) {
@@ -115,6 +111,10 @@ public class Parser {
 
     private ProgramNode parseProgram() {
         List<Node> body = new ArrayList<>();
+        while (check(TokenKind.STRUCT)) {
+            body.add(parseStructDecl());
+        }
+        boolean statementError = false;
         while (!check(TokenKind.EOF)) {
             if (check(TokenKind.EXTERN)) {
                 body.add(parseExtern());
@@ -122,12 +122,14 @@ public class Parser {
                 body.add(parseFunc());
             } else {
                 int startPos = pos;
+                int errBefore = errors.size();
                 body.add(parseStatement());
+                if (errors.size() > errBefore) statementError = true;
                 if (pos == startPos) step();
             }
         }
         Token end = body.isEmpty() ? peek() : previous();
-        if (!errors.isEmpty()) {
+        if (statementError) {
             return new ProgramNode(end.pos(), List.of());
         }
         return new ProgramNode(end.pos(), body);
@@ -141,8 +143,16 @@ public class Parser {
         if (check(TokenKind.BREAK))    return parseBreak();
         if (check(TokenKind.CONTINUE)) return parseContinue();
         if (check(TokenKind.LBRACE))   return parseBlock();
-        if (check(TokenKind.IDENT) && checkAt(TokenKind.ASSIGN, 1)) return parseAssign();
-        return parseExprStmt();
+
+        Expr e = parseExpression();
+        if (check(TokenKind.ASSIGN)) {
+            step();
+            Expr value = parseExpression();
+            expectStep(TokenKind.SEMI);
+            return new Assign(previous().pos(), e, value);
+        }
+        expectStep(TokenKind.SEMI);
+        return new ExprStmt(previous().pos(), e);
     }
 
     private TopDecl parseExtern() {
@@ -208,21 +218,65 @@ public class Parser {
         return new ErrorExpr(peek().pos(), msg);
     }
 
-    private Expr parseCall() {
+    private Expr parsePostfix() {
         Expr e = parsePrimary();
-        if (check(TokenKind.LPAREN) && e instanceof Ident ident) {
-            step();
-            List<Expr> args = new ArrayList<>();
-            if (!check(TokenKind.RPAREN)) {
-                args.add(parseExpression());
-                while (matchStep(TokenKind.COMMA)) {
+        while (true) {
+            if (check(TokenKind.LPAREN) && e instanceof Ident ident) {
+                step();
+                List<Expr> args = new ArrayList<>();
+                if (!check(TokenKind.RPAREN)) {
                     args.add(parseExpression());
+                    while (matchStep(TokenKind.COMMA)) {
+                        args.add(parseExpression());
+                    }
                 }
+                expectStep(TokenKind.RPAREN);
+                e = new Call(previous().pos(), ident, args);
+            } else if (check(TokenKind.DOT)) {
+                step();
+                Token field = expectStep(TokenKind.IDENT);
+                e = new FieldAccess(field.pos(), e, field.value());
+            } else if (check(TokenKind.LBRACKET)) {
+                step();
+                Expr idx = parseExpression();
+                expectStep(TokenKind.RBRACKET);
+                e = new IndexAccess(previous().pos(), e, idx);
+            } else {
+                break;
             }
-            expectStep(TokenKind.RPAREN);
-            return new Call(previous().pos(), ident, args);
         }
         return e;
+    }
+
+    private TopDecl parseStructDecl() {
+        expectStep(TokenKind.STRUCT);
+        Token name = expectStep(TokenKind.IDENT);
+        expectStep(TokenKind.LBRACE);
+        List<FieldDecl> fields = new ArrayList<>();
+        while (!check(TokenKind.RBRACE) && !check(TokenKind.EOF)) {
+            int startPos = pos;
+            fields.add(parseFieldDecl());
+            if (pos == startPos) step();
+        }
+        expectStep(TokenKind.RBRACE);
+        return new StructDecl(previous().pos(), name.value(), fields);
+    }
+
+    private FieldDecl parseFieldDecl() {
+        Token name = expectStep(TokenKind.IDENT);
+        expectStep(TokenKind.COLON);
+        Type type = parseType();
+        if (check(TokenKind.SEMI)) {
+            step();
+            return new FieldDecl(previous().pos(), name.value(), type);
+        }
+        errors.add("expected ';' at " + peek().pos().line() + ":" + peek().pos().column());
+        Token errPos = peek();
+        while (!check(TokenKind.SEMI) && !check(TokenKind.RBRACE) && !check(TokenKind.EOF)) {
+            step();
+        }
+        if (check(TokenKind.SEMI)) step();
+        return new FieldDecl(errPos.pos(), name.value(), type);
     }
 
     private Expr parseUnary() {
@@ -234,7 +288,7 @@ public class Parser {
             Expr operand = parseUnary();
             return new Unary(previous().pos(), Op.NOT, operand);
         }
-        return parseCall();
+        return parsePostfix();
     }
 
     private Expr parseMult() {
@@ -312,6 +366,23 @@ public class Parser {
     }
 
     private Type parseType() {
+        Type base = parseBaseType();
+        while (check(TokenKind.LBRACKET)) {
+            step();
+            int size = 0;
+            if (check(TokenKind.INT)) {
+                size = Integer.parseInt(step().value());
+            } else {
+                errors.add("expected integer literal as array size at "
+                        + peek().pos().line() + ":" + peek().pos().column());
+            }
+            expectStep(TokenKind.RBRACKET);
+            base = new Type.Array(base, size);
+        }
+        return base;
+    }
+
+    private Type parseBaseType() {
         Token t = peek();
         Type ty = switch (t.kind()) {
             case INT8   -> Type.INT8;
@@ -320,6 +391,7 @@ public class Parser {
             case INT64  -> Type.INT64;
             case BOOL   -> Type.BOOL;
             case STRING -> Type.STRING;
+            case IDENT  -> new Type.Named(t.value());
             default     -> null;
         };
         if (ty == null) {
@@ -365,14 +437,6 @@ public class Parser {
         return params;
     }
 
-    private Stmt parseExprStmt() {
-        Expr expr = parseExpression();
-
-        expectStep(TokenKind.SEMI);
-
-        return new ExprStmt(previous().pos(), expr);
-    }
-
     private Stmt parseReturn() {
         expectStep(TokenKind.RETURN);
         Expr value = parseExpression();
@@ -392,13 +456,17 @@ public class Parser {
         if (check(TokenKind.COLON)) {
             step();
             type = parseType();
-        } else if (mut == Mut.VAL) {
+        } else if (mut == Mut.VAL || !check(TokenKind.ASSIGN)) {
             errors.add("missing type annotation at "
                     + peek().pos().line() + ":" + peek().pos().column());
         }
-        expectStep(TokenKind.ASSIGN);
-        Expr expr = parseExpression();
+
+        Expr expr = null;
+        if (matchStep(TokenKind.ASSIGN)) {
+            expr = parseExpression();
+        }
         expectStep(TokenKind.SEMI);
+
         return new Declare(previous().pos(), mut, type, name.value(), expr);
     }
 
@@ -462,16 +530,5 @@ public class Parser {
         expectStep(TokenKind.CONTINUE);
         expectStep(TokenKind.SEMI);
         return new Continue(previous().pos());
-    }
-
-    private Stmt parseAssign() {
-        Token name = expectStep(TokenKind.IDENT);
-        Ident target = new Ident(name.pos(), name.value());
-
-        expectStep(TokenKind.ASSIGN);
-        Expr value = parseExpression();
-        expectStep(TokenKind.SEMI);
-
-        return new Assign(previous().pos(), target, value);
     }
 }

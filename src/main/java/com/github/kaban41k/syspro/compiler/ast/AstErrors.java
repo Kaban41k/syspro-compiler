@@ -10,7 +10,7 @@ public final class AstErrors {
     public static boolean hasErrors(Node node) {
         return switch (node) {
             case ProgramNode p -> programHasErrors(p);
-            case Declare d     -> hasErrors(d.init());
+            case Declare d -> d.init() != null && hasErrors(d.init());
             case Return r      -> hasErrors(r.value());
             case Assign a      -> hasErrors(a.target()) || hasErrors(a.value());
             case ExprStmt e    -> hasErrors(e.value());
@@ -32,6 +32,10 @@ public final class AstErrors {
             case Break ignored         -> false;
             case Continue ignored      -> false;
             case BoolLiteral ignored   -> false;
+            case StructDecl s -> s.fields().stream().anyMatch(AstErrors::hasErrors);
+            case FieldDecl ignored -> false;
+            case FieldAccess f -> hasErrors(f.target());
+            case IndexAccess i -> hasErrors(i.target()) || hasErrors(i.index());
             default -> false;
         };
     }

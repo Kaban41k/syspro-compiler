@@ -90,14 +90,14 @@ public final class SemanticErrors {
     private static boolean hasErrors(Stmt s, Ctx ctx) {
         return switch (s) {
             case Declare d -> {
-                if (hasErrors(d.init(), ctx)) yield true;
+                if (d.init() != null && hasErrors(d.init(), ctx)) yield true;
                 if (ctx.declaredInCurrentScope(d.name())) yield true;
                 ctx.declare(d.name(), d.mut());
                 yield false;
             }
             case Assign a -> {
                 if (hasErrors(a.target(), ctx)) yield true;
-                if (ctx.lookup(a.target().name()) == Mut.VAL) yield true;
+                if (a.target() instanceof Ident id && ctx.lookup(id.name()) == Mut.VAL) yield true;
                 yield hasErrors(a.value(), ctx);
             }
             case Return r -> hasErrors(r.value(), ctx);
@@ -137,6 +137,8 @@ public final class SemanticErrors {
             case ErrorExpr ignored -> false;
             case StringLiteral ignored -> false;
             case Cast c -> hasErrors(c.operand(), ctx);
+            case FieldAccess f -> hasErrors(f.target(), ctx);
+            case IndexAccess i -> hasErrors(i.target(), ctx) || hasErrors(i.index(), ctx);
         };
     }
 }

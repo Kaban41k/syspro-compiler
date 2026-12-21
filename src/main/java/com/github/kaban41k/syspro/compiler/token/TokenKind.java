@@ -8,7 +8,7 @@ public enum TokenKind {
     VAL, VAR, RETURN,
     IF, ELSE,
     WHILE, BREAK, CONTINUE,
-    DEF, EXTERN,
+    DEF, EXTERN, STRUCT,
     INT8, INT16, INT32, INT64, BOOL, STRING, CAST,
 
     // operators
@@ -19,7 +19,8 @@ public enum TokenKind {
     // punctuation
     LPAREN, RPAREN,
     LBRACE, RBRACE,
-    SEMI, COMMA, COLON,
+    LBRACKET, RBRACKET,
+    SEMI, COMMA, COLON, DOT,
 
     // special
     EOF, ERROR,
