@@ -72,7 +72,7 @@ public final class SemanticErrors {
 
     private static boolean checkFunc(FuncDecl f, Map<String, Integer> functions) {
         Ctx ctx = new Ctx(functions);
-        for (Ident p : f.params()) {
+        for (Param p : f.params()) {
             if (ctx.declaredInCurrentScope(p.name())) return true;
             ctx.declare(p.name(), Mut.VAL);
         }
@@ -81,7 +81,7 @@ public final class SemanticErrors {
 
     private static boolean checkExtern(ExternDecl e) {
         Map<String, Boolean> seen = new HashMap<>();
-        for (Ident p : e.params()) {
+        for (Param p : e.params()) {
             if (seen.put(p.name(), true) != null) return true;
         }
         return false;
@@ -90,14 +90,14 @@ public final class SemanticErrors {
     private static boolean hasErrors(Stmt s, Ctx ctx) {
         return switch (s) {
             case Declare d -> {
-                if (hasErrors(d.init(), ctx)) yield true;
+                if (d.init() != null && hasErrors(d.init(), ctx)) yield true;
                 if (ctx.declaredInCurrentScope(d.name())) yield true;
                 ctx.declare(d.name(), d.mut());
                 yield false;
             }
             case Assign a -> {
                 if (hasErrors(a.target(), ctx)) yield true;
-                if (ctx.lookup(a.target().name()) == Mut.VAL) yield true;
+                if (a.target() instanceof Ident id && ctx.lookup(id.name()) == Mut.VAL) yield true;
                 yield hasErrors(a.value(), ctx);
             }
             case Return r -> hasErrors(r.value(), ctx);
@@ -135,6 +135,10 @@ public final class SemanticErrors {
             case IntLiteral ignored -> false;
             case BoolLiteral ignored -> false;
             case ErrorExpr ignored -> false;
+            case StringLiteral ignored -> false;
+            case Cast c -> hasErrors(c.operand(), ctx);
+            case FieldAccess f -> hasErrors(f.target(), ctx);
+            case IndexAccess i -> hasErrors(i.target(), ctx) || hasErrors(i.index(), ctx);
         };
     }
 }

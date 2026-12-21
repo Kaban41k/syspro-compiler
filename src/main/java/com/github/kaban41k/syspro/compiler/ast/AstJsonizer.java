@@ -38,25 +38,32 @@ public final class AstJsonizer {
 
     private void node(Node n) {
         switch (n) {
-            case ProgramNode p -> program(p);
-            case Declare d     -> declare(d);
-            case Return r      -> returnStmt(r);
-            case Assign a      -> assign(a);
-            case ExprStmt e    -> exprStmt(e);
-            case IntLiteral i  -> intLiteral(i);
-            case Ident id      -> ident(id);
-            case BinOp b       -> binOp(b);
-            case Unary u       -> unaryOp(u);
-            case ErrorExpr e   -> errorExpr(e);
-            case BoolLiteral b -> boolLiteral(b);
-            case Block b       -> block(b);
-            case If i          -> ifStmt(i);
-            case While w       -> whileStmt(w);
-            case Break b       -> breakStmt(b);
-            case Continue c    -> continueStmt(c);
-            case ExternDecl e -> externDecl(e);
-            case FuncDecl f   -> funcDecl(f);
-            case Call c       -> call(c);
+            case ProgramNode p    -> program(p);
+            case Declare d        -> declare(d);
+            case Return r         -> returnStmt(r);
+            case Assign a         -> assign(a);
+            case ExprStmt e       -> exprStmt(e);
+            case IntLiteral i     -> intLiteral(i);
+            case Ident id         -> ident(id);
+            case BinOp b          -> binOp(b);
+            case Unary u          -> unaryOp(u);
+            case ErrorExpr e      -> errorExpr(e);
+            case BoolLiteral b    -> boolLiteral(b);
+            case Block b          -> block(b);
+            case If i             -> ifStmt(i);
+            case While w          -> whileStmt(w);
+            case Break b          -> breakStmt(b);
+            case Continue c       -> continueStmt(c);
+            case ExternDecl e     -> externDecl(e);
+            case FuncDecl f       -> funcDecl(f);
+            case Call c           -> call(c);
+            case Param p          -> param(p);
+            case StringLiteral s  -> stringLiteral(s);
+            case Cast c           -> cast(c);
+            case StructDecl s     -> structDecl(s);
+            case FieldDecl f      -> fieldDecl(f);
+            case FieldAccess f    -> fieldAccess(f);
+            case IndexAccess i    -> indexAccess(i);
             default -> throw new IllegalStateException("unknown node: " + n);
         }
     }
@@ -111,8 +118,11 @@ public final class AstJsonizer {
     private void declare(Declare d) {
         openObject(d.pos(), "Declare");
         fieldString("mut", d.mut() == Mut.VAL ? "val" : "var");
+        fieldString("type", d.type().text());
         fieldString("name", d.name());
-        fieldNode("init", d.init());
+        if (d.init() != null) {
+            fieldNode("init", d.init());
+        }
         closeObject();
     }
 
@@ -210,6 +220,7 @@ public final class AstJsonizer {
     private void externDecl(ExternDecl e) {
         openObject(e.pos(), "ExternDecl");
         fieldString("name", e.name());
+        fieldString("returnType", e.returnType().text());
         fieldArray("params", e.params());
         closeObject();
     }
@@ -217,6 +228,7 @@ public final class AstJsonizer {
     private void funcDecl(FuncDecl f) {
         openObject(f.pos(), "FuncDecl");
         fieldString("name", f.name());
+        fieldString("returnType", f.returnType().text());
         fieldArray("params", f.params());
         fieldNode("body", f.body());
         closeObject();
@@ -226,6 +238,54 @@ public final class AstJsonizer {
         openObject(c.pos(), "Call");
         fieldNode("callee", c.callee());
         fieldArray("args", c.args());
+        closeObject();
+    }
+
+    private void param(Param p) {
+        openObject(p.pos(), "Param");
+        fieldString("name", p.name());
+        fieldString("type", p.type().text());
+        closeObject();
+    }
+
+    private void stringLiteral(StringLiteral s) {
+        openObject(s.pos(), "StringLiteral");
+        fieldString("value", s.value());
+        closeObject();
+    }
+
+    private void cast(Cast c) {
+        openObject(c.pos(), "Cast");
+        fieldString("type", c.target().text());
+        fieldNode("value", c.operand());
+        closeObject();
+    }
+
+    private void structDecl(StructDecl s) {
+        openObject(s.pos(), "StructDecl");
+        fieldString("name", s.name());
+        fieldArray("fields", s.fields());
+        closeObject();
+    }
+
+    private void fieldDecl(FieldDecl f) {
+        openObject(f.pos(), "Declare");
+        fieldString("name", f.name());
+        fieldString("type", f.type().text());
+        closeObject();
+    }
+
+    private void fieldAccess(FieldAccess f) {
+        openObject(f.pos(), "FieldAccess");
+        fieldNode("base", f.target());
+        fieldString("field", f.field());
+        closeObject();
+    }
+
+    private void indexAccess(IndexAccess i) {
+        openObject(i.pos(), "Subscript");
+        fieldNode("base", i.target());
+        fieldNode("index", i.index());
         closeObject();
     }
 

@@ -1,13 +1,9 @@
 package com.github.kaban41k.syspro.compiler.parser;
 
-import com.github.kaban41k.syspro.compiler.ast.Mut;
-import com.github.kaban41k.syspro.compiler.ast.Op;
-import com.github.kaban41k.syspro.compiler.ast.ProgramNode;
-import com.github.kaban41k.syspro.compiler.ast.ExternDecl;
-import com.github.kaban41k.syspro.compiler.ast.FuncDecl;
-import com.github.kaban41k.syspro.compiler.ast.TopDecl;
+import com.github.kaban41k.syspro.compiler.ast.*;
 import com.github.kaban41k.syspro.compiler.ast.expr.*;
 import com.github.kaban41k.syspro.compiler.ast.stmt.*;
+import com.github.kaban41k.syspro.compiler.common.Position;
 import com.github.kaban41k.syspro.compiler.token.Token;
 import com.github.kaban41k.syspro.compiler.token.TokenKind;
 
@@ -63,10 +59,6 @@ public class Parser {
         return peek().kind() == kind;
     }
 
-    private boolean checkAt(TokenKind kind, int n) {
-        return peekAt(n).kind() == kind;
-    }
-
     private boolean matchStep(TokenKind... kinds) {
         for (TokenKind k : kinds) {
             if (check(k)) {
@@ -118,16 +110,28 @@ public class Parser {
     }
 
     private ProgramNode parseProgram() {
-        List<TopDecl> body = new ArrayList<>();
-
-        while (!check(TokenKind.EOF)) {
-            int startPos = pos;
-            TopDecl d = parseTopDecl();
-            if (d != null) body.add(d);
-            if (pos == startPos) step();
+        List<Node> body = new ArrayList<>();
+        while (check(TokenKind.STRUCT)) {
+            body.add(parseStructDecl());
         }
-
+        boolean statementError = false;
+        while (!check(TokenKind.EOF)) {
+            if (check(TokenKind.EXTERN)) {
+                body.add(parseExtern());
+            } else if (check(TokenKind.DEF)) {
+                body.add(parseFunc());
+            } else {
+                int startPos = pos;
+                int errBefore = errors.size();
+                body.add(parseStatement());
+                if (errors.size() > errBefore) statementError = true;
+                if (pos == startPos) step();
+            }
+        }
         Token end = body.isEmpty() ? peek() : previous();
+        if (statementError) {
+            return new ProgramNode(end.pos(), List.of());
+        }
         return new ProgramNode(end.pos(), body);
     }
 
@@ -139,23 +143,16 @@ public class Parser {
         if (check(TokenKind.BREAK))    return parseBreak();
         if (check(TokenKind.CONTINUE)) return parseContinue();
         if (check(TokenKind.LBRACE))   return parseBlock();
-        if (check(TokenKind.IDENT) && checkAt(TokenKind.ASSIGN, 1)) return parseAssign();
-        return parseExprStmt();
-    }
 
-    private TopDecl parseTopDecl() {
-        if (check(TokenKind.EXTERN)) return parseExtern();
-        if (check(TokenKind.DEF))    return parseFunc();
-
-        Token t = peek();
-        errors.add("expected 'def' or 'extern', got " + t.kind()
-                + " at " + t.pos().line() + ":" + t.pos().column());
-        while (!check(TokenKind.EOF)
-                && !check(TokenKind.DEF)
-                && !check(TokenKind.EXTERN)) {
+        Expr e = parseExpression();
+        if (check(TokenKind.ASSIGN)) {
             step();
+            Expr value = parseExpression();
+            expectStep(TokenKind.SEMI);
+            return new Assign(previous().pos(), e, value);
         }
-        return null;
+        expectStep(TokenKind.SEMI);
+        return new ExprStmt(previous().pos(), e);
     }
 
     private TopDecl parseExtern() {
@@ -163,81 +160,123 @@ public class Parser {
         expectStep(TokenKind.DEF);
         Token name = expectStep(TokenKind.IDENT);
         expectStep(TokenKind.LPAREN);
-        List<Ident> params = parseParamList();
+        List<Param> params = parseParamList();
         expectStep(TokenKind.RPAREN);
+        Type retType = Type.INT64;
+        if (check(TokenKind.COLON)) {
+            step();
+            retType = parseType();
+        }
         expectStep(TokenKind.SEMI);
-        return new ExternDecl(previous().pos(), name.value(), params);
+        return new ExternDecl(previous().pos(), name.value(), retType, params);
     }
 
     private TopDecl parseFunc() {
         expectStep(TokenKind.DEF);
         Token name = expectStep(TokenKind.IDENT);
         expectStep(TokenKind.LPAREN);
-        List<Ident> params = parseParamList();
+        List<Param> params = parseParamList();
         expectStep(TokenKind.RPAREN);
-        Block body = parseBlock();
-        return new FuncDecl(previous().pos(), name.value(), params, body);
-    }
-
-
-    private List<Ident> parseParamList() {
-        List<Ident> params = new ArrayList<>();
-        if (check(TokenKind.RPAREN)) return params;
-        params.add(parseParam());
-        while (matchStep(TokenKind.COMMA)) {
-            params.add(parseParam());
+        Type retType = Type.INT64;
+        if (check(TokenKind.COLON)) {
+            step();
+            retType = parseType();
         }
-        return params;
-    }
-
-    private Ident parseParam() {
-        Token t = expectStep(TokenKind.IDENT);
-        return new Ident(t.pos(), t.value());
+        Block body = parseBlock();
+        return new FuncDecl(previous().pos(), name.value(), retType, params, body);
     }
 
     private Expr parsePrimary() {
+        if (matchStep(TokenKind.STR)) {
+            Token t = previous();
+            return new StringLiteral(t.pos(), t.value());
+        }
         if (matchStep(TokenKind.INT)) {
             Token t = previous();
             return new IntLiteral(t.pos(), Long.parseLong(t.value()));
         }
-
         if (matchStep(TokenKind.TRUE)) {
             return new BoolLiteral(previous().pos(), true);
         }
-
         if (matchStep(TokenKind.FALSE)) {
             return new BoolLiteral(previous().pos(), false);
         }
-
         if (matchStep(TokenKind.IDENT)) {
             Token t = previous();
             return new Ident(t.pos(), t.value());
         }
-
         if (matchStep(TokenKind.LPAREN)) {
             Expr e = parseExpression();
             expectStep(TokenKind.RPAREN);
             return e;
         }
-
-        return new ErrorExpr(peek().pos(), "unexpected token '" + peek().kind() + "'");
+        if (check(TokenKind.CAST)) {
+            return parseCast();
+        }
+        String msg = "unexpected token '" + peek().kind() + "'";
+        errors.add(msg);
+        return new ErrorExpr(peek().pos(), msg);
     }
 
-    private Expr parseCall() {
+    private Expr parsePostfix() {
         Expr e = parsePrimary();
-        if (check(TokenKind.LPAREN) && e instanceof Ident ident) {
-            step();
-            List<Expr> args = new ArrayList<>();
-            if (!check(TokenKind.RPAREN)) {
-                args.add(parseExpression());
-                while (matchStep(TokenKind.COMMA)) {
+        while (true) {
+            if (check(TokenKind.LPAREN) && e instanceof Ident ident) {
+                step();
+                List<Expr> args = new ArrayList<>();
+                if (!check(TokenKind.RPAREN)) {
                     args.add(parseExpression());
+                    while (matchStep(TokenKind.COMMA)) {
+                        args.add(parseExpression());
+                    }
                 }
+                expectStep(TokenKind.RPAREN);
+                e = new Call(previous().pos(), ident, args);
+            } else if (check(TokenKind.DOT)) {
+                step();
+                Token field = expectStep(TokenKind.IDENT);
+                e = new FieldAccess(field.pos(), e, field.value());
+            } else if (check(TokenKind.LBRACKET)) {
+                step();
+                Expr idx = parseExpression();
+                expectStep(TokenKind.RBRACKET);
+                e = new IndexAccess(previous().pos(), e, idx);
+            } else {
+                break;
             }
-            expectStep(TokenKind.RPAREN);
-            return new Call(previous().pos(), ident, args);
         }
         return e;
+    }
+
+    private TopDecl parseStructDecl() {
+        expectStep(TokenKind.STRUCT);
+        Token name = expectStep(TokenKind.IDENT);
+        expectStep(TokenKind.LBRACE);
+        List<FieldDecl> fields = new ArrayList<>();
+        while (!check(TokenKind.RBRACE) && !check(TokenKind.EOF)) {
+            int startPos = pos;
+            fields.add(parseFieldDecl());
+            if (pos == startPos) step();
+        }
+        expectStep(TokenKind.RBRACE);
+        return new StructDecl(previous().pos(), name.value(), fields);
+    }
+
+    private FieldDecl parseFieldDecl() {
+        Token name = expectStep(TokenKind.IDENT);
+        expectStep(TokenKind.COLON);
+        Type type = parseType();
+        if (check(TokenKind.SEMI)) {
+            step();
+            return new FieldDecl(previous().pos(), name.value(), type);
+        }
+        errors.add("expected ';' at " + peek().pos().line() + ":" + peek().pos().column());
+        Token errPos = peek();
+        while (!check(TokenKind.SEMI) && !check(TokenKind.RBRACE) && !check(TokenKind.EOF)) {
+            step();
+        }
+        if (check(TokenKind.SEMI)) step();
+        return new FieldDecl(errPos.pos(), name.value(), type);
     }
 
     private Expr parseUnary() {
@@ -249,7 +288,7 @@ public class Parser {
             Expr operand = parseUnary();
             return new Unary(previous().pos(), Op.NOT, operand);
         }
-        return parseCall();
+        return parsePostfix();
     }
 
     private Expr parseMult() {
@@ -326,12 +365,76 @@ public class Parser {
         return left;
     }
 
-    private Stmt parseExprStmt() {
-        Expr expr = parseExpression();
+    private Type parseType() {
+        Type base = parseBaseType();
+        while (check(TokenKind.LBRACKET)) {
+            step();
+            int size = 0;
+            if (check(TokenKind.INT)) {
+                size = Integer.parseInt(step().value());
+            } else {
+                errors.add("expected integer literal as array size at "
+                        + peek().pos().line() + ":" + peek().pos().column());
+            }
+            expectStep(TokenKind.RBRACKET);
+            base = new Type.Array(base, size);
+        }
+        return base;
+    }
 
-        expectStep(TokenKind.SEMI);
+    private Type parseBaseType() {
+        Token t = peek();
+        Type ty = switch (t.kind()) {
+            case INT8   -> Type.INT8;
+            case INT16  -> Type.INT16;
+            case INT32  -> Type.INT32;
+            case INT64  -> Type.INT64;
+            case BOOL   -> Type.BOOL;
+            case STRING -> Type.STRING;
+            case IDENT  -> new Type.Named(t.value());
+            default     -> null;
+        };
+        if (ty == null) {
+            errors.add("expected type, got '" + t.kind() + "' at "
+                    + t.pos().line() + ":" + t.pos().column());
+            return Type.INT64;
+        }
+        step();
+        return ty;
+    }
 
-        return new ExprStmt(previous().pos(), expr);
+    private Expr parseCast() {
+        expectStep(TokenKind.CAST);
+        expectStep(TokenKind.LT);
+        Type target = parseType();
+        expectStep(TokenKind.GT);
+        expectStep(TokenKind.LPAREN);
+        Expr operand = parseExpression();
+        Token close = expectStep(TokenKind.RPAREN);
+        return new Cast(close.pos(), target, operand);
+    }
+
+    private Param parseParam() {
+        Token name = expectStep(TokenKind.IDENT);
+        Type type = Type.INT64;
+        Position pos = name.pos();
+        if (check(TokenKind.COLON)) {
+            step();
+            Token typeStart = peek();
+            type = parseType();
+            pos = typeStart.pos();
+        }
+        return new Param(pos, name.value(), type);
+    }
+
+    private List<Param> parseParamList() {
+        List<Param> params = new ArrayList<>();
+        if (check(TokenKind.RPAREN)) return params;
+        params.add(parseParam());
+        while (matchStep(TokenKind.COMMA)) {
+            params.add(parseParam());
+        }
+        return params;
     }
 
     private Stmt parseReturn() {
@@ -344,29 +447,27 @@ public class Parser {
 
     private Stmt parseDeclare() {
         Mut mut;
-        if (check(TokenKind.VAL)) {
-            mut = Mut.VAL;
-        } else if (check(TokenKind.VAR)) {
-            mut = Mut.VAR;
-        } else {
-            throw error("expected VAL or VAR, got " + peek().kind());
-        }
+        if (check(TokenKind.VAL)) mut = Mut.VAL;
+        else if (check(TokenKind.VAR)) mut = Mut.VAR;
+        else throw error("expected VAL or VAR, got " + peek().kind());
         step();
-
         Token name = expectStep(TokenKind.IDENT);
-        Expr expr;
+        Type type = Type.INT64;
+        if (check(TokenKind.COLON)) {
+            step();
+            type = parseType();
+        } else if (mut == Mut.VAL || !check(TokenKind.ASSIGN)) {
+            errors.add("missing type annotation at "
+                    + peek().pos().line() + ":" + peek().pos().column());
+        }
 
+        Expr expr = null;
         if (matchStep(TokenKind.ASSIGN)) {
             expr = parseExpression();
-        } else {
-            if (check(TokenKind.SEMI)) step();
-            expr = parseExpression();
         }
+        expectStep(TokenKind.SEMI);
 
-        while (!check(TokenKind.SEMI) && !check(TokenKind.EOF)) step();
-        if (check(TokenKind.SEMI)) step();
-
-        return new Declare(previous().pos(), mut, name.value(), expr);
+        return new Declare(previous().pos(), mut, type, name.value(), expr);
     }
 
     private Block parseBlock() {
@@ -429,16 +530,5 @@ public class Parser {
         expectStep(TokenKind.CONTINUE);
         expectStep(TokenKind.SEMI);
         return new Continue(previous().pos());
-    }
-
-    private Stmt parseAssign() {
-        Token name = expectStep(TokenKind.IDENT);
-        Ident target = new Ident(name.pos(), name.value());
-
-        expectStep(TokenKind.ASSIGN);
-        Expr value = parseExpression();
-        expectStep(TokenKind.SEMI);
-
-        return new Assign(previous().pos(), target, value);
     }
 }
